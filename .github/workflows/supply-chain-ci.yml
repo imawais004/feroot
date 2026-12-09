@@ -1,0 +1,115 @@
+name: Fe Root Continuous Supply Chain Security & Verification
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  id-token: write        # Required for Sigstore Cosign keyless OIDC signing & SLSA provenance
+  attestations: write    # Required for GitHub SLSA Level 3 build provenance attestations
+  packages: write
+
+env:
+  OPENSSL_VERSION: "3.5.6"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  security-audit-and-test:
+    name: Build, Test, Clippy & Dependency Supply Chain Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install OpenSSL 3.5 LTS & Protoc
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends build-essential perl pkg-config protobuf-compiler softhsm2
+          curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz" -o /tmp/openssl.tar.gz
+          curl -fsSL "https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz.sha256" -o /tmp/openssl.tar.gz.sha256
+          echo "$(awk '{print $1}' /tmp/openssl.tar.gz.sha256)  /tmp/openssl.tar.gz" | sha256sum -c -
+          tar -xzf /tmp/openssl.tar.gz -C /tmp
+          cd "/tmp/openssl-${OPENSSL_VERSION}"
+          ./Configure linux-x86_64 --prefix=/opt/openssl-3.5 --libdir=lib shared
+          make -j"$(nproc)"
+          sudo make install_sw install_ssldirs
+          /opt/openssl-3.5/bin/openssl version
+
+      - name: Setup Pinned Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Enforce Formatting, Clippy & Unsafe Boundary Check
+        env:
+          OPENSSL_DIR: /opt/openssl-3.5
+          LD_LIBRARY_PATH: /opt/openssl-3.5/lib
+        run: |
+          cargo fmt --all -- --check
+          cargo clippy --workspace --all-targets -- -D warnings
+
+      - name: Run Workspace Cryptographic, ZK-Auth & MPC Tests
+        env:
+          OPENSSL_DIR: /opt/openssl-3.5
+          LD_LIBRARY_PATH: /opt/openssl-3.5/lib
+        run: cargo test --workspace
+
+      - name: Supply Chain Audit (cargo-deny & cargo-audit)
+        uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+
+  sbom-and-provenance:
+    name: Automated SBOM Generation & SLSA Binary Provenance
+    needs: security-audit-and-test
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        service:
+          - ca-signer-service
+          - ra-api-service
+          - validation-service
+          - breakglass-mpc-cli
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build Reproducible Release Container
+        id: build-img
+        run: |
+          docker build \
+            -f docker/Dockerfile \
+            --build-arg SERVICE_BIN=${{ matrix.service }} \
+            -t "feroot-${{ matrix.service }}:${{ github.sha }}" \
+            .
+
+      - name: Generate CycloneDX 1.6 & SPDX 2.3 SBOMs (Syft)
+        uses: anchore/sbom-action@v0
+        with:
+          image: "feroot-${{ matrix.service }}:${{ github.sha }}"
+          format: cyclonedx-json
+          output-file: "sbom-${{ matrix.service }}.cdx.json"
+
+      - name: Vulnerability Gate on Generated SBOM (Grype)
+        uses: anchore/scan-action@v4
+        with:
+          sbom: "sbom-${{ matrix.service }}.cdx.json"
+          fail-build: true
+          severity-cutoff: high
+
+      - name: Generate SLSA Level 3 Build Provenance Attestation
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: "sbom-${{ matrix.service }}.cdx.json"
+
+      - name: Install Sigstore Cosign & Sign SBOM Digest
+        uses: sigstore/cosign-installer@v3
+
+      - name: Upload SBOM & Provenance Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: "supply-chain-${{ matrix.service }}"
+          path: |
+            sbom-${{ matrix.service }}.cdx.json

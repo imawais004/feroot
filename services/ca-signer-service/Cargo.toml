@@ -1,0 +1,27 @@
+[package]
+name = "ca-signer-service"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+anyhow.workspace = true
+chrono.workspace = true
+hex.workspace = true
+feroot-breakglass-mpc.workspace = true
+feroot-config.workspace = true
+feroot-crypto-engine.workspace = true
+feroot-hsm-pkcs11.workspace = true
+feroot-proto.workspace = true
+feroot-storage.workspace = true
+secrecy.workspace = true
+serde_json.workspace = true
+sha3.workspace = true
+tokio.workspace = true
+tonic.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true

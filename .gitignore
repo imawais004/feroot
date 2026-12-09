@@ -1,0 +1,13 @@
+/target
+**/*.rs.bk
+*.pem
+*.key
+*.p12
+*.der
+*.db
+.env
+.env.*
+softhsm2/
+sbom-*.json
+*.sig
+*.bundle
