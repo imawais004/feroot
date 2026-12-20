@@ -702,7 +702,11 @@ class PkiManager:
                         f"CA certificate {c.subject_str!r} must have critical KeyUsage with keyCertSign"
                     )
             else:
-                if not c.basic_constraints.critical or c.basic_constraints.is_ca:
+                if (
+                    c.basic_constraints is None
+                    or not c.basic_constraints.critical
+                    or c.basic_constraints.is_ca
+                ):
                     raise PolicyError(
                         f"Leaf certificate {c.subject_str!r} must have critical BasicConstraints CA:FALSE"
                     )
