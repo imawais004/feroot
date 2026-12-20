@@ -1,13 +1,26 @@
-/target
-**/*.rs.bk
-*.pem
-*.key
-*.p12
-*.der
-*.db
+# Python caches and build artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+build/
+dist/
+.pytest_cache/
+
+# Virtual environments and env files
+.venv/
+venv/
 .env
 .env.*
-softhsm2/
-sbom-*.json
-*.sig
-*.bundle
+
+# Generated PKI state and artifacts
+pki/
+*.pem
+*.key
+*.crt
+*.csr
+*.der
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
