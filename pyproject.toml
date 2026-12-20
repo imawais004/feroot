@@ -9,6 +9,10 @@ description = "Pure-PQC PKI CLI tool backed by OpenSSL 3.5+ and SQLite"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+authors = [
+  { name = "Awais Ahmad" },
+  { name = "Antigravity" },
+]
 
 [project.scripts]
 feroot = "feroot.cli:main"

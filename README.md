@@ -56,3 +56,8 @@ python -m feroot verify api.internal
 python -m feroot revoke api.internal --reason keyCompromise
 python -m feroot verify api.internal
 ```
+
+## Contributors
+
+- **Awais Ahmad** ([@imawais004](https://github.com/imawais004))
+- **Antigravity** (Google DeepMind)
