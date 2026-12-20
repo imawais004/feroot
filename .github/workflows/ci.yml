@@ -23,7 +23,7 @@ jobs:
         with:
           python-version: "3.12"
       - run: python -m pip install --upgrade ruff mypy
-      - run: ruff check feroot tests
+      - run: ruff check --select E,F,W,B --ignore E501 feroot tests
       - run: mypy feroot tests
 
   test:
