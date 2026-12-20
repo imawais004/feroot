@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade ruff mypy
+      - run: ruff check feroot tests
+      - run: mypy feroot tests
+
+  test:
+    # shortcut: test Python 3.12 only; expand matrix if 3.11/3.13 breakage appears
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+
+      - name: Cache OpenSSL 3.5.6 (Linux)
+        if: runner.os == 'Linux'
+        id: openssl-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/openssl-3.5.6
+          key: openssl-3.5.6-linux-x64-v1
+
+      - name: Build OpenSSL 3.5.6 (Linux)
+        if: runner.os == 'Linux' && steps.openssl-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          curl -fsSL https://github.com/openssl/openssl/releases/download/openssl-3.5.6/openssl-3.5.6.tar.gz -o /tmp/openssl-3.5.6.tar.gz
+          tar -xzf /tmp/openssl-3.5.6.tar.gz -C /tmp
+          cd /tmp/openssl-3.5.6
+          ./Configure --prefix="$HOME/openssl-3.5.6" --libdir=lib -Wl,-rpath,"$HOME/openssl-3.5.6/lib" no-docs no-tests
+          make -j"$(nproc)"
+          make install_sw
+
+      - name: Configure OpenSSL 3.5.6 (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          echo "OPENSSL_BIN=$HOME/openssl-3.5.6/bin/openssl" >> "$GITHUB_ENV"
+          "$HOME/openssl-3.5.6/bin/openssl" version
+
+      - name: Install OpenSSL (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          choco install openssl --no-progress -y
+          $bin = Get-ChildItem "$env:ProgramFiles\OpenSSL*\bin\openssl.exe" -ErrorAction SilentlyContinue | Select-Object -First 1 -ExpandProperty FullName
+          if (-not $bin) { throw "OpenSSL binary not found after Chocolatey install" }
+          echo "OPENSSL_BIN=$bin" >> $env:GITHUB_ENV
+          & $bin version
+
+      - name: Install feroot (zero runtime deps)
+        run: python -m pip install --no-deps .
+
+      - name: Run tests
+        run: python -m unittest discover -s tests -v

@@ -8,6 +8,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -229,7 +230,7 @@ class OpenSslBackend:
 
     def _run_with_cnf(
         self,
-        args_builder: callable,
+        args_builder: Callable[[Path, Path], list[str]],
         *,
         cnf_content: str = _BASE_OPENSSL_CNF,
     ) -> subprocess.CompletedProcess[str]:
