@@ -197,7 +197,7 @@ def _build_chain(
     pool: list[tuple[ParsedCertificate, bytes]],
 ) -> list[tuple[ParsedCertificate, bytes]]:
     # Self-issued target directly in trust anchors
-    for anchor, anchor_der in anchors:
+    for _anchor, anchor_der in anchors:
         if anchor_der == target_der and target.issuer_der == target.subject_der:
             if not _links_to(target, target):
                 raise VerificationError("Trust anchor AKI/SKI self-linkage mismatch")
@@ -702,7 +702,11 @@ class PkiManager:
                         f"CA certificate {c.subject_str!r} must have critical KeyUsage with keyCertSign"
                     )
             else:
-                if not c.basic_constraints.critical or c.basic_constraints.is_ca:
+                if (
+                    c.basic_constraints is None
+                    or not c.basic_constraints.critical
+                    or c.basic_constraints.is_ca
+                ):
                     raise PolicyError(
                         f"Leaf certificate {c.subject_str!r} must have critical BasicConstraints CA:FALSE"
                     )
