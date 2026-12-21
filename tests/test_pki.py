@@ -142,7 +142,7 @@ def _run_cli(argv: list[str]) -> tuple[int, str, str]:
 
 class TestOpenSslAndAlgorithms(unittest.TestCase):
     def test_package_exports(self) -> None:
-        self.assertEqual(__version__, "0.1.0")
+        self.assertEqual(__version__, "0.1.1")
         for exc_cls in (PolicyError, VerificationError, OpenSslError, StoreError, Asn1Error):
             self.assertTrue(issubclass(exc_cls, PkiError))
 
