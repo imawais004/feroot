@@ -28,7 +28,7 @@ from feroot import (
 )
 from feroot.algorithms import get_algorithm, get_algorithm_by_oid, list_algorithms
 from feroot.cli import main as cli_main
-from feroot.openssl import discover_openssl, parse_openssl_version
+from feroot.openssl import OpenSslBackend, discover_openssl, parse_openssl_version
 
 
 def _find_openssl_bin() -> Path:
@@ -515,6 +515,79 @@ class TestCliEndToEnd(unittest.TestCase):
             after_res = json.loads(out_after)["result"]
             self.assertEqual(len(after_res["cas"]), 1)
             self.assertEqual(len(after_res["certificates"]), 0)
+
+    def test_init_force_preserves_existing_pki_on_openssl_or_keygen_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            pki_dir = Path(tmpdir) / "pki"
+            mgr = PkiManager(pki_dir=pki_dir)
+            mgr.init_pki(algorithm="ml-dsa-65", days=3650)
+            mgr.create_intermediate_ca(name="int-a", algorithm="ml-dsa-65")
+            mgr.issue_leaf(name="svc-a", ca="int-a", algorithm="ml-dsa-65")
+
+            orig_db = (pki_dir / "pki.db").read_bytes()
+            orig_root_cert = (pki_dir / "ca" / "root" / "ca.crt").read_bytes()
+
+            code, out, _ = _run_cli(
+                [
+                    "init",
+                    "--force",
+                    "--pki-dir",
+                    str(pki_dir),
+                    "--openssl-bin",
+                    str(Path(tmpdir) / "missing-openssl.exe"),
+                    "--json",
+                ]
+            )
+            self.assertEqual(code, 4)
+            self.assertEqual(json.loads(out)["error_type"], "OpenSslError")
+            self.assertEqual((pki_dir / "pki.db").read_bytes(), orig_db)
+            self.assertEqual((pki_dir / "ca" / "root" / "ca.crt").read_bytes(), orig_root_cert)
+            self.assertTrue(mgr.verify_chain("svc-a").valid)
+            records = mgr.list_records()
+            self.assertEqual(len(records["cas"]), 2)
+            self.assertEqual(len(records["certificates"]), 1)
+
+            with patch.object(
+                OpenSslBackend,
+                "create_self_signed_root",
+                side_effect=OpenSslError("simulated cert failure"),
+            ):
+                with self.assertRaises(OpenSslError):
+                    mgr.init_pki(algorithm="ml-dsa-65", force=True)
+
+            self.assertEqual((pki_dir / "pki.db").read_bytes(), orig_db)
+            self.assertEqual((pki_dir / "ca" / "root" / "ca.crt").read_bytes(), orig_root_cert)
+            self.assertTrue(mgr.verify_chain("svc-a").valid)
+
+    def test_failed_initial_init_does_not_leak_empty_db(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            # Subcase 1: OpenSSL failure before store initialization
+            pki_a = Path(tmpdir) / "pki_a"
+            mgr_a = PkiManager(pki_dir=pki_a)
+            with patch.object(
+                OpenSslBackend,
+                "genpkey",
+                side_effect=OpenSslError("simulated genpkey failure"),
+            ):
+                with self.assertRaises(OpenSslError):
+                    mgr_a.init_pki(algorithm="ml-dsa-65")
+            self.assertFalse((pki_a / "pki.db").exists())
+            self.assertFalse((pki_a / "ca" / "root").exists())
+            self.assertEqual(mgr_a.init_pki(algorithm="ml-dsa-65")["name"], "root")
+
+            # Subcase 2: failure after ensure_schema during insert_ca
+            pki_b = Path(tmpdir) / "pki_b"
+            mgr_b = PkiManager(pki_dir=pki_b)
+            with patch.object(
+                mgr_b.store,
+                "insert_ca",
+                side_effect=StoreError("simulated db failure"),
+            ):
+                with self.assertRaises(StoreError):
+                    mgr_b.init_pki(algorithm="ml-dsa-65")
+            self.assertFalse((pki_b / "pki.db").exists())
+            self.assertFalse((pki_b / "ca" / "root").exists())
+            self.assertEqual(mgr_b.init_pki(algorithm="ml-dsa-65")["name"], "root")
 
 
 class TestNegativePolicyAndVerification(unittest.TestCase):
