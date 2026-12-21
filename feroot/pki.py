@@ -273,42 +273,55 @@ class PkiManager:
             raise StoreError(
                 f"PKI store already initialized at {self.pki_dir}; use --force to re-initialize"
             )
-        if force:
-            self.store.reset_store()
 
         backend = self._get_backend()
-        self.store.ensure_schema()
 
-        root_dir = self.store.ca_dir / "root"
-        root_dir.mkdir(parents=True, exist_ok=True)
-        key_path = root_dir / "ca.key"
-        cert_path = root_dir / "ca.crt"
-
-        try:
-            backend.genpkey(spec, key_path)
-            set_private_key_permissions(key_path)
+        with tempfile.TemporaryDirectory(prefix="feroot_init_") as tmpdir:
+            tmp_key = Path(tmpdir) / "ca.key"
+            tmp_cert = Path(tmpdir) / "ca.crt"
+            backend.genpkey(spec, tmp_key)
+            set_private_key_permissions(tmp_key)
             serial_arg = generate_serial_hex()
-            backend.create_self_signed_root(key_path, cert_path, subj_str, days, serial_arg)
-            parsed = parse_certificate(pem_to_ders(cert_path.read_bytes())[0])
-            self.store.insert_ca(
-                name="root",
-                role="root",
-                parent_ca=None,
-                algorithm=spec.canonical_name,
-                oid=spec.oid,
-                nist_level=spec.nist_level,
-                subject=parsed.subject_str,
-                serial_hex=parsed.serial_hex,
-                not_before=_fmt_utc(parsed.not_before),
-                not_after=_fmt_utc(parsed.not_after),
-                pathlen=1,
-                cert_path=cert_path,
-                key_path=key_path,
-                chain_path=cert_path,
-            )
-        except Exception:
-            shutil.rmtree(root_dir, ignore_errors=True)
-            raise
+            backend.create_self_signed_root(tmp_key, tmp_cert, subj_str, days, serial_arg)
+            parsed = parse_certificate(pem_to_ders(tmp_cert.read_bytes())[0])
+
+            if force:
+                self.store.reset_store()
+
+            root_dir = self.store.ca_dir / "root"
+            key_path = root_dir / "ca.key"
+            cert_path = root_dir / "ca.crt"
+
+            try:
+                self.store.ensure_schema()
+                root_dir.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(tmp_key, key_path)
+                set_private_key_permissions(key_path)
+                shutil.copyfile(tmp_cert, cert_path)
+                self.store.insert_ca(
+                    name="root",
+                    role="root",
+                    parent_ca=None,
+                    algorithm=spec.canonical_name,
+                    oid=spec.oid,
+                    nist_level=spec.nist_level,
+                    subject=parsed.subject_str,
+                    serial_hex=parsed.serial_hex,
+                    not_before=_fmt_utc(parsed.not_before),
+                    not_after=_fmt_utc(parsed.not_after),
+                    pathlen=1,
+                    cert_path=cert_path,
+                    key_path=key_path,
+                    chain_path=cert_path,
+                )
+            except Exception:
+                shutil.rmtree(root_dir, ignore_errors=True)
+                for suffix in ("", "-journal", "-wal", "-shm"):
+                    try:
+                        Path(f"{self.store.db_path}{suffix}").unlink(missing_ok=True)
+                    except OSError:
+                        pass
+                raise
 
         return {
             "name": "root",
