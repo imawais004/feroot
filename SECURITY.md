@@ -9,10 +9,8 @@
 
 ## Reporting a Vulnerability
 
-Do **not** open public GitHub issues for undisclosed security vulnerabilities.
-
-Report vulnerabilities privately through GitHub Security Advisories:
-https://github.com/imawais004/feroot/security/advisories/new
+Please report security vulnerabilities publicly by opening a GitHub issue with the `security` label:
+https://github.com/imawais004/feroot/issues/new?labels=security
 
 Please include:
 
