@@ -27,8 +27,17 @@ from feroot import (
     __version__,
 )
 from feroot.algorithms import get_algorithm, get_algorithm_by_oid, list_algorithms
+from feroot.asn1 import (
+    _decode_dir_string,
+    _decode_oid,
+    _parse_children,
+    _parse_single,
+    parse_certificate,
+    pem_to_ders,
+)
 from feroot.cli import main as cli_main
 from feroot.openssl import OpenSslBackend, discover_openssl, parse_openssl_version
+from feroot.pki import _escape_subj_val
 
 
 def _find_openssl_bin() -> Path:
@@ -1028,6 +1037,48 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
 
             with self.assertRaises(VerificationError):
                 mgr.verify_chain("root", now=datetime(2055, 1, 1, tzinfo=timezone.utc))
+
+    def test_cn_plus_and_special_chars_no_rdn_injection(self) -> None:
+        self.assertEqual(_escape_subj_val("Acme+O=Evil"), r"Acme\+O=Evil")
+        self.assertEqual(_escape_subj_val(r"A\B/C+D"), r"A\\B\/C\+D")
+
+        def subject_rdns(cert_path: str | Path) -> list[list[tuple[str, str]]]:
+            der = pem_to_ders(Path(cert_path).read_bytes())[0]
+            parsed = parse_certificate(der)
+            subj_node = _parse_single(parsed.subject_der)
+            return [
+                [
+                    (_decode_oid(_parse_children(atv)[0]), _decode_dir_string(_parse_children(atv)[1]))
+                    for atv in _parse_children(rdn)
+                ]
+                for rdn in _parse_children(subj_node)
+            ]
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            mgr = PkiManager(pki_dir=Path(tmpdir) / "pki")
+            root = mgr.init_pki(algorithm="ml-dsa-65", cn="Root+O=Evil", days=3650)
+            self.assertEqual(
+                subject_rdns(root["cert_path"]),
+                [[("2.5.4.3", "Root+O=Evil")], [("2.5.4.10", "feroot")]],
+            )
+
+            for cert_name, cn_val in (
+                ("cn-plus-inject", "Acme+O=Evil"),
+                ("cn-plus-trunc", "Acme+Labs"),
+                ("cn-special-combo", "A/B\\+C++"),
+            ):
+                with self.subTest(cn=cn_val):
+                    issued = mgr.issue_leaf(
+                        name=cert_name,
+                        ca="root",
+                        algorithm="ml-dsa-65",
+                        cn=cn_val,
+                    )
+                    self.assertEqual(
+                        subject_rdns(issued["cert_path"]),
+                        [[("2.5.4.3", cn_val)], [("2.5.4.10", "feroot")]],
+                    )
+                    self.assertTrue(mgr.verify_chain(cert_name).valid)
 
 
 if __name__ == "__main__":

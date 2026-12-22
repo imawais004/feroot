@@ -53,7 +53,7 @@ def _fmt_utc(dt: datetime) -> str:
 
 
 def _escape_subj_val(val: str) -> str:
-    return val.replace("\\", "\\\\").replace("/", "\\/")
+    return val.replace("\\", "\\\\").replace("/", "\\/").replace("+", "\\+")
 
 
 def _build_subject(cn: str, subject: str | None) -> str:
