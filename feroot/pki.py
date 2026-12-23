@@ -340,6 +340,56 @@ class PkiManager:
             "status": "active",
         }
 
+    def _validate_issuing_ca(
+        self, ca_name: str, *, label: str
+    ) -> tuple[dict[str, Any], ParsedCertificate]:
+        now = datetime.now(timezone.utc)
+        visited: set[str] = set()
+        current_name: str | None = ca_name
+        first_result: tuple[dict[str, Any], ParsedCertificate] | None = None
+
+        while current_name is not None:
+            if current_name in visited:
+                raise StoreError(f"Cycle detected in CA hierarchy at {current_name!r}")
+            visited.add(current_name)
+
+            is_immediate = first_result is None
+            role_label = label if is_immediate else "Ancestor CA"
+
+            rec = self.store.get_ca(current_name)
+            if rec is None:
+                raise StoreError(f"{role_label} {current_name!r} does not exist")
+            if rec["status"] != "active":
+                raise PolicyError(f"{role_label} {current_name!r} is revoked")
+
+            cert_path = Path(rec["cert_path"])
+            if is_immediate:
+                if not cert_path.is_file() or not Path(rec["key_path"]).is_file():
+                    raise StoreError(
+                        f"{role_label} {current_name!r} certificate or key file is missing"
+                    )
+            elif not cert_path.is_file():
+                raise StoreError(
+                    f"{role_label} {current_name!r} certificate file is missing"
+                )
+
+            parsed = parse_certificate(pem_to_ders(cert_path.read_bytes())[0])
+            if not (parsed.not_before <= now <= parsed.not_after):
+                raise PolicyError(
+                    f"{role_label} {current_name!r} is expired or not yet valid"
+                )
+
+            if is_immediate:
+                first_result = (rec, parsed)
+
+            parent_name: str | None = rec["parent_ca"]
+            if parent_name is None and rec["role"] != "root":
+                raise StoreError(f"CA {current_name!r} has no parent_ca link to root")
+            current_name = parent_name
+
+        assert first_result is not None
+        return first_result
+
     def create_intermediate_ca(
         self,
         *,
@@ -363,21 +413,9 @@ class PkiManager:
                 f"Intermediate CA validity days must be between 1 and {spec.max_ca_days} for {spec.canonical_name}"
             )
 
-        parent_rec = self.store.get_ca(parent)
-        if parent_rec is None:
-            raise StoreError(f"Parent CA {parent!r} does not exist")
-        if parent_rec["status"] != "active":
-            raise PolicyError(f"Parent CA {parent!r} is revoked")
-
+        parent_rec, parent_parsed = self._validate_issuing_ca(parent, label="Parent CA")
         parent_cert_path = Path(parent_rec["cert_path"])
         parent_key_path = Path(parent_rec["key_path"])
-        if not parent_cert_path.is_file() or not parent_key_path.is_file():
-            raise StoreError(f"Parent CA {parent!r} certificate or key file is missing")
-
-        parent_parsed = parse_certificate(pem_to_ders(parent_cert_path.read_bytes())[0])
-        now = datetime.now(timezone.utc)
-        if not (parent_parsed.not_before <= now <= parent_parsed.not_after):
-            raise PolicyError(f"Parent CA {parent!r} is expired or not yet valid")
         if (
             parent_parsed.basic_constraints is None
             or not parent_parsed.basic_constraints.is_ca
@@ -516,21 +554,9 @@ class PkiManager:
         else:
             issuer_name = ca
 
-        issuer_rec = self.store.get_ca(issuer_name)
-        if issuer_rec is None:
-            raise StoreError(f"Issuing CA {issuer_name!r} does not exist")
-        if issuer_rec["status"] != "active":
-            raise PolicyError(f"Issuing CA {issuer_name!r} is revoked")
-
+        issuer_rec, _ = self._validate_issuing_ca(issuer_name, label="Issuing CA")
         issuer_cert_path = Path(issuer_rec["cert_path"])
         issuer_key_path = Path(issuer_rec["key_path"])
-        if not issuer_cert_path.is_file() or not issuer_key_path.is_file():
-            raise StoreError(f"Issuing CA {issuer_name!r} certificate or key file is missing")
-
-        issuer_parsed = parse_certificate(pem_to_ders(issuer_cert_path.read_bytes())[0])
-        now = datetime.now(timezone.utc)
-        if not (issuer_parsed.not_before <= now <= issuer_parsed.not_after):
-            raise PolicyError(f"Issuing CA {issuer_name!r} is expired or not yet valid")
 
         effective_cn = cn if cn is not None else name
         subj_str = _build_subject(effective_cn, subject)
