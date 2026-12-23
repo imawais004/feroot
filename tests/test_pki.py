@@ -845,6 +845,76 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
             with self.assertRaises(VerificationError):
                 mgr.verify_chain(leaf2["cert_path"])
 
+    def test_issuance_rejected_when_ancestor_ca_revoked_or_expired(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+
+            # 1. Revoked root blocks issuance under intermediate (explicit, auto-selected, CLI)
+            mgr, _, _, _ = self._setup_three_tier(base / "revoked")
+            mgr.revoke_cert("root", reason="cACompromise")
+
+            with self.assertRaisesRegex(PolicyError, "Ancestor CA 'root' is revoked"):
+                mgr.issue_leaf(name="leaf-explicit", ca="int-a", algorithm="ml-dsa-65")
+
+            with self.assertRaisesRegex(PolicyError, "Ancestor CA 'root' is revoked"):
+                mgr.issue_leaf(name="leaf-auto", algorithm="ml-dsa-65")
+
+            code, out, _ = _run_cli(
+                [
+                    "issue",
+                    "--name",
+                    "leaf-cli",
+                    "--ca",
+                    "int-a",
+                    "--pki-dir",
+                    str(base / "revoked" / "pki"),
+                    "--json",
+                ]
+            )
+            self.assertEqual(code, 2)
+            payload = json.loads(out)
+            self.assertFalse(payload["ok"])
+            self.assertEqual(payload["error_type"], "PolicyError")
+
+            for leaf_name in ("leaf-explicit", "leaf-auto", "leaf-cli"):
+                self.assertFalse((base / "revoked" / "pki" / "certs" / leaf_name).exists())
+                self.assertIsNone(mgr.store.find_by_name(leaf_name))
+
+            with self.assertRaisesRegex(PolicyError, "Parent CA 'root' is revoked"):
+                mgr.create_intermediate_ca(name="int-after-revoke", algorithm="ml-dsa-65")
+
+            # 2. Expired ancestor CA blocks issuance under still-valid intermediate
+            mgr_exp = PkiManager(pki_dir=base / "expired" / "pki")
+            mgr_exp.init_pki(algorithm="ml-dsa-65", days=1)
+            mgr_exp.create_intermediate_ca(name="int-a", algorithm="ml-dsa-65", days=5)
+            with patch("feroot.pki.datetime") as mock_dt:
+                mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=2)
+                with self.assertRaisesRegex(PolicyError, "Ancestor CA 'root' is expired"):
+                    mgr_exp.issue_leaf(name="leaf-expired-root", ca="int-a", algorithm="ml-dsa-65")
+
+            # 3. Offline root tolerance & corrupt chain guards
+            mgr_off, root_off, _, _ = self._setup_three_tier(base / "offline")
+            Path(root_off["key_path"]).unlink()
+            self.assertEqual(
+                mgr_off.issue_leaf(name="leaf-offline-root", ca="int-a", algorithm="ml-dsa-65")["status"],
+                "active",
+            )
+
+            Path(root_off["cert_path"]).unlink()
+            with self.assertRaisesRegex(StoreError, "Ancestor CA 'root' certificate file is missing"):
+                mgr_off.issue_leaf(name="leaf-missing-root-cert", ca="int-a", algorithm="ml-dsa-65")
+
+            with contextlib.closing(sqlite3.connect(base / "offline" / "pki" / "pki.db")) as conn:
+                conn.execute("UPDATE cas SET parent_ca = 'int-a' WHERE name = 'int-a'")
+                conn.commit()
+                with self.assertRaisesRegex(StoreError, "Cycle detected"):
+                    mgr_off.issue_leaf(name="leaf-cycle", ca="int-a", algorithm="ml-dsa-65")
+
+                conn.execute("UPDATE cas SET parent_ca = NULL WHERE name = 'int-a'")
+                conn.commit()
+                with self.assertRaisesRegex(StoreError, "no parent_ca link to root"):
+                    mgr_off.issue_leaf(name="leaf-orphan", ca="int-a", algorithm="ml-dsa-65")
+
     def test_leaf_validity_limit_and_expired_or_not_yet_valid_dates(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir)
