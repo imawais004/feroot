@@ -290,9 +290,13 @@ def _decode_oid(node: DerNode) -> str:
         if val[pos] == 0x80:
             raise Asn1Error("Non-canonical OID subidentifier in DER")
         sub = 0
+        sub_octets = 0
         while True:
             if pos >= len(val):
                 raise Asn1Error("Truncated OID subidentifier in DER")
+            sub_octets += 1
+            if sub_octets > 20:
+                raise Asn1Error("OID subidentifier exceeds maximum supported length")
             b = val[pos]
             pos += 1
             sub = (sub << 7) | (b & 0x7F)
