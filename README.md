@@ -4,6 +4,8 @@
 
 It strictly enforces NIST FIPS 204 (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 (`SLH-DSA-SHA2-*`, `SLH-DSA-SHAKE-*`), rejecting classical and hybrid algorithms at both issuance and verification gates.
 
+Issuance walks the full CA hierarchy up to `root`, rejecting new leaf or intermediate certificates if any ancestor CA is revoked or expired (while preserving offline-root support where only `root`'s certificate is on disk).
+
 ## Prerequisites
 
 - **Python** `>= 3.11` (zero external PyPI dependencies required)
@@ -50,7 +52,7 @@ python -m feroot issue --name api.internal --san dns:api.internal --eku server-a
 python -m feroot verify api.internal
 ```
 
-5. Revoke the leaf certificate and confirm verification fails:
+5. Revoke a certificate or CA and confirm verification (and any further issuance under a revoked CA or its descendants) fails:
 
 ```bash
 python -m feroot revoke api.internal --reason keyCompromise

@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "feroot"
-version = "0.1.1"
+version = "0.1.2"
 description = "Pure-PQC PKI CLI tool backed by OpenSSL 3.5+ and SQLite"
 readme = "README.md"
 license = "MIT"
