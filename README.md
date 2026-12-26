@@ -4,7 +4,7 @@
 
 It strictly enforces NIST FIPS 204 (`ML-DSA-44`, `ML-DSA-65`, `ML-DSA-87`) and NIST FIPS 205 (`SLH-DSA-SHA2-*`, `SLH-DSA-SHAKE-*`), rejecting classical and hybrid algorithms at both issuance and verification gates.
 
-Issuance walks the full CA hierarchy up to `root`, rejecting new leaf or intermediate certificates if any ancestor CA is revoked or expired (while preserving offline-root support where only `root`'s certificate is on disk).
+Issuance walks the full CA hierarchy up to `root`, rejecting new leaf or intermediate certificates if any signing or ancestor CA is revoked, expired, or would expire before the requested certificate (while preserving offline-root support where only `root`'s certificate is on disk).
 
 ## Prerequisites
 
