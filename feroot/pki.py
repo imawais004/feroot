@@ -341,9 +341,10 @@ class PkiManager:
         }
 
     def _validate_issuing_ca(
-        self, ca_name: str, *, label: str
+        self, ca_name: str, *, label: str, days: int
     ) -> tuple[dict[str, Any], ParsedCertificate]:
         now = datetime.now(timezone.utc)
+        requested_not_after = now + timedelta(days=days)
         visited: set[str] = set()
         current_name: str | None = ca_name
         first_result: tuple[dict[str, Any], ParsedCertificate] | None = None
@@ -377,6 +378,12 @@ class PkiManager:
             if not (parsed.not_before <= now <= parsed.not_after):
                 raise PolicyError(
                     f"{role_label} {current_name!r} is expired or not yet valid"
+                )
+            if requested_not_after > parsed.not_after:
+                # shortcut: pre-sign check only (slow keygen near exact boundary can overrun by seconds), add post-sign check if sub-minute precision matters
+                raise PolicyError(
+                    f"Requested validity ({days} days, until {_fmt_utc(requested_not_after)}) "
+                    f"exceeds {role_label} {current_name!r} expiration ({_fmt_utc(parsed.not_after)})"
                 )
 
             if is_immediate:
@@ -413,7 +420,7 @@ class PkiManager:
                 f"Intermediate CA validity days must be between 1 and {spec.max_ca_days} for {spec.canonical_name}"
             )
 
-        parent_rec, parent_parsed = self._validate_issuing_ca(parent, label="Parent CA")
+        parent_rec, parent_parsed = self._validate_issuing_ca(parent, label="Parent CA", days=days)
         parent_cert_path = Path(parent_rec["cert_path"])
         parent_key_path = Path(parent_rec["key_path"])
         if (
@@ -554,7 +561,7 @@ class PkiManager:
         else:
             issuer_name = ca
 
-        issuer_rec, _ = self._validate_issuing_ca(issuer_name, label="Issuing CA")
+        issuer_rec, _ = self._validate_issuing_ca(issuer_name, label="Issuing CA", days=days)
         issuer_cert_path = Path(issuer_rec["cert_path"])
         issuer_key_path = Path(issuer_rec["key_path"])
 
