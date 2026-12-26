@@ -530,7 +530,7 @@ class TestCliEndToEnd(unittest.TestCase):
             pki_dir = Path(tmpdir) / "pki"
             mgr = PkiManager(pki_dir=pki_dir)
             mgr.init_pki(algorithm="ml-dsa-65", days=3650)
-            mgr.create_intermediate_ca(name="int-a", algorithm="ml-dsa-65")
+            mgr.create_intermediate_ca(name="int-a", algorithm="ml-dsa-65", days=1825)
             mgr.issue_leaf(name="svc-a", ca="int-a", algorithm="ml-dsa-65")
 
             orig_db = (pki_dir / "pki.db").read_bytes()
@@ -658,7 +658,7 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
 
             # 1) Policy blocks creating subordinate CA under pathlen:0 intermediate
             with self.assertRaises(PolicyError):
-                mgr.create_intermediate_ca(name="sub-ca", parent="int-a", algorithm="ml-dsa-65")
+                mgr.create_intermediate_ca(name="sub-ca", parent="int-a", algorithm="ml-dsa-65", days=365)
 
             # 2) Externally signed subordinate CA under pathlen:0 intermediate rejected at verify_chain
             cnf_path = base / "openssl.cnf"
@@ -885,12 +885,20 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
 
             # 2. Expired ancestor CA blocks issuance under still-valid intermediate
             mgr_exp = PkiManager(pki_dir=base / "expired" / "pki")
-            mgr_exp.init_pki(algorithm="ml-dsa-65", days=1)
+            root_exp = mgr_exp.init_pki(algorithm="ml-dsa-65", days=10)
             mgr_exp.create_intermediate_ca(name="int-a", algorithm="ml-dsa-65", days=5)
+            # Re-sign root with 1-day validity to simulate a legacy store where an intermediate outlives its root.
+            mgr_exp._get_backend().create_self_signed_root(
+                Path(root_exp["key_path"]),
+                Path(root_exp["cert_path"]),
+                "/CN=feroot PQC Root CA/O=feroot",
+                1,
+                f"0x{root_exp['serial_hex']}",
+            )
             with patch("feroot.pki.datetime") as mock_dt:
                 mock_dt.now.return_value = datetime.now(timezone.utc) + timedelta(days=2)
                 with self.assertRaisesRegex(PolicyError, "Ancestor CA 'root' is expired"):
-                    mgr_exp.issue_leaf(name="leaf-expired-root", ca="int-a", algorithm="ml-dsa-65")
+                    mgr_exp.issue_leaf(name="leaf-expired-root", ca="int-a", algorithm="ml-dsa-65", days=1)
 
             # 3. Offline root tolerance & corrupt chain guards
             mgr_off, root_off, _, _ = self._setup_three_tier(base / "offline")
@@ -975,6 +983,71 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
             with self.assertRaises(VerificationError):
                 mgr.verify_chain("leaf-a", now=not_after + timedelta(minutes=5))
 
+    def test_child_validity_cannot_exceed_signing_ca_expiration(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            base = Path(tmpdir)
+            pki_dir = base / "pki"
+            mgr = PkiManager(pki_dir=pki_dir)
+            root = mgr.init_pki(algorithm="ml-dsa-65", days=30)
+
+            # Intermediate > Root
+            for bad_name, bad_days in (("int-too-long-default", 3650), ("int-too-long-edge", 31)):
+                with self.assertRaisesRegex(PolicyError, "Parent CA 'root' expiration"):
+                    mgr.create_intermediate_ca(name=bad_name, algorithm="ml-dsa-65", days=bad_days)
+                self.assertFalse((pki_dir / "ca" / bad_name).exists())
+                self.assertIsNone(mgr.store.find_by_name(bad_name))
+            mgr.create_intermediate_ca(name="int-short", algorithm="ml-dsa-65", days=20)
+
+            # Leaf > Root directly
+            with self.assertRaisesRegex(PolicyError, "Issuing CA 'root' expiration"):
+                mgr.issue_leaf(name="leaf-over-root", ca="root", algorithm="ml-dsa-65", days=31)
+            self.assertFalse((pki_dir / "certs" / "leaf-over-root").exists())
+            self.assertIsNone(mgr.store.find_by_name("leaf-over-root"))
+            mgr.issue_leaf(name="leaf-under-root", ca="root", algorithm="ml-dsa-65", days=20)
+
+            # Leaf > Intermediate
+            with self.assertRaisesRegex(PolicyError, "Issuing CA 'int-short' expiration"):
+                mgr.issue_leaf(name="leaf-over-int", ca="int-short", algorithm="ml-dsa-65", days=21)
+            self.assertFalse((pki_dir / "certs" / "leaf-over-int").exists())
+            self.assertIsNone(mgr.store.find_by_name("leaf-over-int"))
+            mgr.issue_leaf(name="leaf-under-int", ca="int-short", algorithm="ml-dsa-65", days=15)
+            self.assertTrue(mgr.verify_chain("leaf-under-int").valid)
+
+            # CLI checks
+            for args in (
+                ["ca", "create", "--name", "cli-int-long", "--days", "31", "--pki-dir", str(pki_dir), "--json"],
+                [
+                    "issue",
+                    "--name",
+                    "cli-leaf-long",
+                    "--ca",
+                    "int-short",
+                    "--days",
+                    "21",
+                    "--pki-dir",
+                    str(pki_dir),
+                    "--json",
+                ],
+            ):
+                code, out, _ = _run_cli(args)
+                self.assertEqual(code, 2)
+                payload = json.loads(out)
+                self.assertFalse(payload["ok"])
+                self.assertEqual(payload["error_type"], "PolicyError")
+
+            # Ancestor CA expiration check
+            mgr._get_backend().create_self_signed_root(
+                Path(root["key_path"]),
+                Path(root["cert_path"]),
+                "/CN=feroot PQC Root CA/O=feroot",
+                5,
+                f"0x{root['serial_hex']}",
+            )
+            with self.assertRaisesRegex(PolicyError, "Ancestor CA 'root' expiration"):
+                mgr.issue_leaf(name="leaf-over-ancestor", ca="int-short", algorithm="ml-dsa-65", days=10)
+            self.assertFalse((pki_dir / "certs" / "leaf-over-ancestor").exists())
+            self.assertIsNone(mgr.store.find_by_name("leaf-over-ancestor"))
+
     def test_store_and_san_eku_validation_edges(self) -> None:
         with tempfile.TemporaryDirectory() as tmpdir:
             base = Path(tmpdir)
@@ -1011,7 +1084,7 @@ class TestNegativePolicyAndVerification(unittest.TestCase):
                 mgr.revoke_cert(name="leaf-a", serial="deadbeef")
 
             # Multiple active intermediates require explicit --ca
-            mgr.create_intermediate_ca(name="int-b", algorithm="ml-dsa-65")
+            mgr.create_intermediate_ca(name="int-b", algorithm="ml-dsa-65", days=1825)
             with self.assertRaises(StoreError):
                 mgr.issue_leaf(name="ambiguous-leaf")
 
