@@ -36,7 +36,7 @@ from feroot.asn1 import (
     pem_to_ders,
 )
 from feroot.cli import main as cli_main
-from feroot.openssl import OpenSslBackend, discover_openssl, parse_openssl_version
+from feroot.openssl import OpenSslBackend, OpenSslInfo, discover_openssl, parse_openssl_version
 from feroot.pki import _escape_subj_val
 
 
@@ -50,7 +50,7 @@ def _find_openssl_bin() -> Path:
     env_dir = os.environ.get("OPENSSL_DIR", "").strip()
     if env_dir:
         base = Path(env_dir)
-        for rel in ("bin/openssl.exe", "bin/openssl", "openssl.exe", "openssl"):
+        for rel in ("bin/openssl.exe", "bin/openssl", "x64/bin/openssl.exe", "openssl.exe", "openssl"):
             cand = base / rel
             if cand.is_file():
                 return cand
@@ -177,6 +177,31 @@ class TestOpenSslAndAlgorithms(unittest.TestCase):
                 payload = json.loads(out)
                 self.assertFalse(payload["ok"])
                 self.assertEqual(payload["error_type"], "OpenSslError")
+
+    def test_openssl_dir_x64_bin_layout(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            fake_exe = Path(tmpdir) / "x64" / "bin" / "openssl.exe"
+            fake_exe.parent.mkdir(parents=True, exist_ok=True)
+            fake_exe.write_bytes(b"")
+
+            with (
+                patch.dict(os.environ, {"OPENSSL_BIN": "", "OPENSSL_DIR": tmpdir}),
+                patch(
+                    "feroot.openssl._probe_binary",
+                    side_effect=lambda p: OpenSslInfo(
+                        binary=p, version=(3, 5, 6), version_text="OpenSSL 3.5.6"
+                    ),
+                ) as mock_probe,
+            ):
+                info = discover_openssl()
+                self.assertEqual(info.binary, fake_exe)
+                mock_probe.assert_called_once_with(fake_exe)
+
+            empty_dir = Path(tmpdir) / "empty"
+            empty_dir.mkdir()
+            with patch.dict(os.environ, {"OPENSSL_BIN": "", "OPENSSL_DIR": str(empty_dir)}):
+                with self.assertRaises(OpenSslError):
+                    discover_openssl()
 
     def test_openssl_version_gate(self) -> None:
         self.assertEqual(parse_openssl_version("OpenSSL 3.5.0"), (3, 5, 0))

@@ -114,6 +114,7 @@ def discover_openssl(explicit_bin: str | Path | None = None) -> OpenSslInfo:
         for rel in (
             Path("bin") / "openssl.exe",
             Path("bin") / "openssl",
+            Path("x64") / "bin" / "openssl.exe",
             Path("openssl.exe"),
             Path("openssl"),
         ):
