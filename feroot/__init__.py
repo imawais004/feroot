@@ -13,7 +13,7 @@ from feroot.errors import (
 )
 from feroot.pki import PkiManager
 
-__version__ = "0.1.3"
+__version__ = "0.1.4"
 
 __all__ = [
     "__version__",

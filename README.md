@@ -9,7 +9,7 @@ Issuance walks the full CA hierarchy up to `root`, rejecting new leaf or interme
 ## Prerequisites
 
 - **Python** `>= 3.11` (zero external PyPI dependencies required)
-- **OpenSSL** `>= 3.5.0` CLI (`openssl` on `PATH`, `OPENSSL_BIN`, `OPENSSL_DIR`, or Windows `%LOCALAPPDATA%\OpenSSL-3.5*\x64\bin\openssl.exe`)
+- **OpenSSL** `>= 3.5.0` CLI (`openssl` on `PATH`, `OPENSSL_BIN`, `OPENSSL_DIR` including `bin/` and Windows `x64/bin/openssl.exe` layouts, or Windows `%LOCALAPPDATA%\OpenSSL-3.5*\x64\bin\openssl.exe`)
 
 ## Invocation & Installation
 
